@@ -2,48 +2,79 @@ package com.shop.service;
 
 import com.shop.model.Product;
 import com.shop.repository.ProductRepository;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
 
 @Service
 public class ProductService {
 
-    @Autowired
-    private ProductRepository productRepository;
+    private final ProductRepository productRepository;
 
-    // CORRIGÉ: Gestion proper de l'absence de produit
+    public ProductService(ProductRepository productRepository) {
+        this.productRepository = productRepository;
+    }
+
     public Product getProductById(Long id) {
         return productRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Produit non trouvé: " + id));
     }
 
-    // CORRIGÉ: Vérification de la quantité avant division
-    public BigDecimal applyBulkDiscount(Long productId, int quantity, double discountPercent) {
-        if (quantity <= 0) {
-            throw new IllegalArgumentException("La quantité doit être positive");
-        }
-        Product product = getProductById(productId);
-        BigDecimal discount = product.getPrice()
-            .multiply(BigDecimal.valueOf(quantity))
-            .multiply(BigDecimal.valueOf(discountPercent))
-            .divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+    public BigDecimal calculateBulkPrice(Long productId, int quantity, BigDecimal discountPercent) {
+        validatePositiveQuantity(quantity);
+        validateNonNullDiscount(discountPercent);
 
-        return product.getPrice().multiply(BigDecimal.valueOf(quantity)).subtract(discount);
+        Product product = getProductById(productId);
+        BigDecimal lineTotal = product.getPrice().multiply(BigDecimal.valueOf(quantity));
+        BigDecimal discount = lineTotal.multiply(discountPercent)
+                .divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+        return lineTotal.subtract(discount);
     }
 
-    // CORRIGÉ: Vérification du stock
     public boolean reserveStock(Long productId, int quantity) {
+        validatePositiveQuantity(quantity);
         Product product = getProductById(productId);
+
         if (product.getStockQuantity() < quantity) {
-            throw new IllegalArgumentException("Stock insuffisant pour " + product.getName());
+            throw new IllegalArgumentException(
+                String.format("Stock insuffisant pour '%s': demandé %d, disponible %d",
+                    product.getName(), quantity, product.getStockQuantity()));
         }
+
         product.setStockQuantity(product.getStockQuantity() - quantity);
         productRepository.save(product);
         return true;
+    }
+
+    public void releaseStock(Long productId, int quantity) {
+        validatePositiveQuantity(quantity);
+        Product product = getProductById(productId);
+        product.setStockQuantity(product.getStockQuantity() + quantity);
+        productRepository.save(product);
+    }
+
+    public String generateProductReport(Long productId) {
+        Product product = getProductById(productId);
+        boolean available = product.getStockQuantity() > 0;
+        String pricing = resolvePricingCategory(product.getPrice());
+
+        return String.format(
+            "=== Rapport Produit ===%n" +
+            "ID: %d%nNom: %s%nPrix: %s EUR%nStock: %d%n" +
+            "Catégorie: %s%nSKU: %s%nDisponible: %s%nPricing: %s%n" +
+            "Créé le: %s%nMis à jour le: %s%nDescription: %s",
+            product.getId(), product.getName(), product.getPrice(),
+            product.getStockQuantity(), product.getCategory(), product.getSku(),
+            available ? "Oui" : "Non", pricing,
+            product.getCreatedAt(), product.getUpdatedAt(), product.getDescription()
+        );
+    }
+
+    private String resolvePricingCategory(BigDecimal price) {
+        if (price.compareTo(new BigDecimal("100")) > 0) return "PREMIUM";
+        if (price.compareTo(new BigDecimal("50")) > 0) return "STANDARD";
+        return "ECONOMIQUE";
     }
 
     public List<Product> searchProducts(String query) {
@@ -64,5 +95,17 @@ public class ProductService {
 
     public List<Product> getAllProducts() {
         return productRepository.findAll();
+    }
+
+    private void validatePositiveQuantity(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("La quantité doit être positive, reçu: " + quantity);
+        }
+    }
+
+    private void validateNonNullDiscount(BigDecimal discount) {
+        if (discount == null || discount.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("La réduction doit être positive");
+        }
     }
 }

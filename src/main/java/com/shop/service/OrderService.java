@@ -2,7 +2,6 @@ package com.shop.service;
 
 import com.shop.model.*;
 import com.shop.repository.OrderRepository;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,124 +12,139 @@ import java.util.List;
 @Service
 public class OrderService {
 
-    @Autowired
-    private OrderRepository orderRepository;
+    private static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("50");
+    private static final BigDecimal STANDARD_SHIPPING = new BigDecimal("5.99");
+    private static final BigDecimal EXPRESS_SHIPPING = new BigDecimal("9.99");
+    private static final BigDecimal TAX_RATE = new BigDecimal("0.20");
 
-    @Autowired
-    private ProductService productService;
+    private final OrderRepository orderRepository;
+    private final ProductService productService;
+    private final PaymentService paymentService;
+    private final NotificationService notificationService;
 
-    @Autowired
-    private PaymentService paymentService;
+    public OrderService(OrderRepository orderRepository, ProductService productService,
+                        PaymentService paymentService, NotificationService notificationService) {
+        this.orderRepository = orderRepository;
+        this.productService = productService;
+        this.paymentService = paymentService;
+        this.notificationService = notificationService;
+    }
 
-    @Autowired
-    private NotificationService notificationService;
-
-    // CORRIGÉ: Complexité réduite, validation propre
     @Transactional
     public Order processOrder(Long customerId, List<OrderItem> items, String paymentMethod,
-                               String shippingAddress, String couponCode, boolean isGift,
-                               String giftMessage, boolean expedite, String notes,
-                               boolean loyaltyPoints, int loyaltyPointsToUse) {
+                               String shippingAddress, String couponCode, boolean expedite,
+                               String notes, boolean loyaltyPoints, int loyaltyPointsToUse) {
+        validateOrderInput(customerId, items, paymentMethod, shippingAddress);
 
+        Order order = createOrder(customerId, items, shippingAddress, paymentMethod, notes);
+        calculateOrderTotals(order, items, couponCode, expedite, loyaltyPoints, loyaltyPointsToUse);
+
+        order = orderRepository.save(order);
+        decrementStock(items);
+        processPayment(order);
+        notificationService.sendOrderConfirmation(order);
+
+        return order;
+    }
+
+    private void validateOrderInput(Long customerId, List<OrderItem> items,
+                                     String paymentMethod, String shippingAddress) {
         if (customerId == null) {
             throw new IllegalArgumentException("L'identifiant client est obligatoire");
         }
         if (items == null || items.isEmpty()) {
             throw new IllegalArgumentException("La commande doit contenir au moins un article");
         }
-        if (paymentMethod == null || paymentMethod.isEmpty()) {
+        if (paymentMethod == null || paymentMethod.isBlank()) {
             throw new IllegalArgumentException("La méthode de paiement est obligatoire");
         }
-        if (shippingAddress == null || shippingAddress.isEmpty()) {
+        if (shippingAddress == null || shippingAddress.isBlank()) {
             throw new IllegalArgumentException("L'adresse de livraison est obligatoire");
         }
+    }
 
+    private Order createOrder(Long customerId, List<OrderItem> items,
+                               String shippingAddress, String paymentMethod, String notes) {
         Order order = new Order();
         order.setShippingAddress(shippingAddress);
         order.setPaymentMethod(paymentMethod);
         order.setNotes(notes);
         order.setStatus(Order.OrderStatus.PENDING);
 
-        // Calcul du subtotal
-        BigDecimal subtotal = BigDecimal.ZERO;
         for (OrderItem item : items) {
             if (item.getProduct() == null) {
                 throw new IllegalArgumentException("Un article n'a pas de produit associé");
             }
-            BigDecimal lineTotal = item.getUnitPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
-            subtotal = subtotal.add(lineTotal);
             order.addItem(item);
         }
-
-        // Tax (20%)
-        BigDecimal tax = subtotal.multiply(new BigDecimal("0.20"));
-
-        // Livraison
-        BigDecimal shipping = calculateShipping(subtotal, expedite);
-
-        // Coupon discount
-        BigDecimal discount = BigDecimal.ZERO;
-        if (couponCode != null && !couponCode.isEmpty()) {
-            discount = applyCoupon(subtotal, couponCode);
-        }
-
-        // Loyalty points
-        BigDecimal loyaltyDiscount = BigDecimal.ZERO;
-        if (loyaltyPoints && loyaltyPointsToUse > 0) {
-            loyaltyDiscount = BigDecimal.valueOf(loyaltyPointsToUse).multiply(new BigDecimal("0.01"));
-        }
-
-        // Total final
-        BigDecimal total = subtotal.add(tax).add(shipping).subtract(discount).subtract(loyaltyDiscount);
-        order.setTotalAmount(total);
-        order.setTaxAmount(tax);
-        order.setShippingCost(shipping);
-        order.setDiscountAmount(discount.add(loyaltyDiscount));
-
-        order = orderRepository.save(order);
-
-        // Décrémenter le stock
-        for (OrderItem item : items) {
-            productService.reserveStock(item.getProduct().getId(), item.getQuantity());
-        }
-
-        // Paiement
-        paymentService.processPayment(order.getId(), total, paymentMethod);
-
-        // Notification
-        notificationService.sendOrderConfirmation(order);
-
         return order;
     }
 
+    private void calculateOrderTotals(Order order, List<OrderItem> items,
+                                        String couponCode, boolean expedite,
+                                        boolean loyaltyPoints, int loyaltyPointsToUse) {
+        BigDecimal subtotal = calculateSubtotal(items);
+        BigDecimal tax = subtotal.multiply(TAX_RATE);
+        BigDecimal shipping = calculateShipping(subtotal, expedite);
+        BigDecimal couponDiscount = applyCoupon(subtotal, couponCode);
+        BigDecimal loyaltyDiscount = calculateLoyaltyDiscount(loyaltyPoints, loyaltyPointsToUse);
+
+        BigDecimal total = subtotal.add(tax).add(shipping)
+                .subtract(couponDiscount).subtract(loyaltyDiscount);
+
+        order.setTotalAmount(total);
+        order.setTaxAmount(tax);
+        order.setShippingCost(shipping);
+        order.setDiscountAmount(couponDiscount.add(loyaltyDiscount));
+    }
+
+    private BigDecimal calculateSubtotal(List<OrderItem> items) {
+        return items.stream()
+                .map(item -> item.getUnitPrice().multiply(BigDecimal.valueOf(item.getQuantity())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    public BigDecimal calculateShipping(BigDecimal subtotal, boolean expedite) {
+        if (subtotal.compareTo(FREE_SHIPPING_THRESHOLD) >= 0) {
+            return expedite ? EXPRESS_SHIPPING : BigDecimal.ZERO;
+        }
+        return expedite ? STANDARD_SHIPPING.multiply(new BigDecimal("2")) : STANDARD_SHIPPING;
+    }
+
     private BigDecimal applyCoupon(BigDecimal subtotal, String couponCode) {
+        if (couponCode == null || couponCode.isBlank()) {
+            return BigDecimal.ZERO;
+        }
         if (!couponCode.startsWith("DISCOUNT") || couponCode.length() <= 9) {
-            throw new IllegalArgumentException("Code coupon invalide");
+            throw new IllegalArgumentException("Code coupon invalide: " + couponCode);
         }
         try {
             double discount = Double.parseDouble(couponCode.substring(9));
             if (discount <= 0 || discount >= 100) {
-                throw new IllegalArgumentException("Pourcentage de réduction invalide");
+                throw new IllegalArgumentException("Pourcentage de réduction invalide: " + discount);
             }
-            return subtotal.multiply(BigDecimal.valueOf(discount)).divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+            return subtotal.multiply(BigDecimal.valueOf(discount))
+                    .divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Format de code coupon invalide");
+            throw new IllegalArgumentException("Format de code coupon invalide: " + couponCode);
         }
     }
 
-    public BigDecimal calculateShipping(BigDecimal subtotal, boolean expedite) {
-        BigDecimal shipping = BigDecimal.ZERO;
-        if (subtotal.compareTo(new BigDecimal("50")) < 0) {
-            shipping = new BigDecimal("5.99");
-            if (expedite) {
-                shipping = shipping.multiply(new BigDecimal("2"));
-            }
-        } else {
-            if (expedite) {
-                shipping = new BigDecimal("9.99");
-            }
+    private BigDecimal calculateLoyaltyDiscount(boolean loyaltyPoints, int pointsToUse) {
+        if (!loyaltyPoints || pointsToUse <= 0) {
+            return BigDecimal.ZERO;
         }
-        return shipping;
+        return BigDecimal.valueOf(pointsToUse).multiply(new BigDecimal("0.01"));
+    }
+
+    private void decrementStock(List<OrderItem> items) {
+        for (OrderItem item : items) {
+            productService.reserveStock(item.getProduct().getId(), item.getQuantity());
+        }
+    }
+
+    private void processPayment(Order order) {
+        paymentService.processPayment(order.getId(), order.getTotalAmount(), order.getPaymentMethod());
     }
 
     public Order getOrderById(Long id) {
@@ -145,17 +159,19 @@ public class OrderService {
     @Transactional
     public Order cancelOrder(Long orderId) {
         Order order = getOrderById(orderId);
-        if (order.getStatus() == Order.OrderStatus.PENDING ||
-            order.getStatus() == Order.OrderStatus.CONFIRMED) {
-            order.setStatus(Order.OrderStatus.CANCELLED);
-            // CORRIGÉ: Remet le stock à jour
-            for (OrderItem item : order.getItems()) {
-                Product product = item.getProduct();
-                product.setStockQuantity(product.getStockQuantity() + item.getQuantity());
-            }
-            return orderRepository.save(order);
-        } else {
-            throw new IllegalStateException("Impossible d'annuler une commande en statut: " + order.getStatus());
+        if (order.getStatus() != Order.OrderStatus.PENDING &&
+            order.getStatus() != Order.OrderStatus.CONFIRMED) {
+            throw new IllegalStateException(
+                "Impossible d'annuler une commande en statut: " + order.getStatus());
+        }
+        order.setStatus(Order.OrderStatus.CANCELLED);
+        restoreStock(order);
+        return orderRepository.save(order);
+    }
+
+    private void restoreStock(Order order) {
+        for (OrderItem item : order.getItems()) {
+            productService.releaseStock(item.getProduct().getId(), item.getQuantity());
         }
     }
 

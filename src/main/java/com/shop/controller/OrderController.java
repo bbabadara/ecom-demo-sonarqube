@@ -2,7 +2,6 @@ package com.shop.controller;
 
 import com.shop.model.Order;
 import com.shop.service.OrderService;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -13,8 +12,11 @@ import java.util.List;
 @RequestMapping("/api/orders")
 public class OrderController {
 
-    @Autowired
-    private OrderService orderService;
+    private final OrderService orderService;
+
+    public OrderController(OrderService orderService) {
+        this.orderService = orderService;
+    }
 
     @GetMapping
     public List<Order> getAllOrders() {
@@ -24,8 +26,7 @@ public class OrderController {
     @GetMapping("/{id}")
     public ResponseEntity<Order> getOrder(@PathVariable Long id) {
         try {
-            Order order = orderService.getOrderById(id);
-            return ResponseEntity.ok(order);
+            return ResponseEntity.ok(orderService.getOrderById(id));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.notFound().build();
         }
@@ -39,7 +40,7 @@ public class OrderController {
                 order.getItems(),
                 order.getPaymentMethod(),
                 order.getShippingAddress(),
-                null, false, null, false, null, false, 0
+                null, false, null, false, 0
             );
             return ResponseEntity.ok(created);
         } catch (IllegalArgumentException e) {
@@ -50,8 +51,7 @@ public class OrderController {
     @PutMapping("/{id}/cancel")
     public ResponseEntity<Order> cancelOrder(@PathVariable Long id) {
         try {
-            Order order = orderService.cancelOrder(id);
-            return ResponseEntity.ok(order);
+            return ResponseEntity.ok(orderService.cancelOrder(id));
         } catch (IllegalStateException e) {
             return ResponseEntity.badRequest().build();
         }
@@ -61,8 +61,7 @@ public class OrderController {
     public ResponseEntity<Order> updateStatus(@PathVariable Long id, @RequestParam String status) {
         try {
             Order.OrderStatus orderStatus = Order.OrderStatus.valueOf(status);
-            Order order = orderService.updateOrderStatus(id, orderStatus);
-            return ResponseEntity.ok(order);
+            return ResponseEntity.ok(orderService.updateOrderStatus(id, orderStatus));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().build();
         }
