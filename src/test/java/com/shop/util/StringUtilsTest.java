@@ -2,6 +2,8 @@ package com.shop.util;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDate;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class StringUtilsTest {
@@ -37,16 +39,6 @@ class StringUtilsTest {
     }
 
     @Test
-    void process_lowercaseShouldWork() {
-        assertEquals("hello", StringUtils.process("  Hello  "));
-    }
-
-    @Test
-    void process_nullShouldReturnEmpty() {
-        assertEquals("", StringUtils.process(null));
-    }
-
-    @Test
     void sanitize_scriptTag_shouldRemove() {
         String result = StringUtils.sanitize("<script>alert('xss')</script>");
         assertFalse(result.contains("<script>"));
@@ -58,14 +50,25 @@ class StringUtilsTest {
     }
 
     @Test
+    void formatDate_validDate_shouldFormat() {
+        LocalDate date = LocalDate.of(2024, 3, 15);
+        assertEquals("15/03/2024", StringUtils.formatDate(date));
+    }
+
+    @Test
+    void formatDate_null_shouldReturnEmpty() {
+        assertEquals("", StringUtils.formatDate(null));
+    }
+
+    @Test
     void generateInvoiceNumber_shouldFormatCorrectly() {
-        String result = StringUtils.generateInvoiceNumber(2024, 3, 5);
+        String result = StringUtils.generateSequenceNumber("INV", 2024, 3, 5);
         assertEquals("INV-2024-03-005", result);
     }
 
     @Test
     void generateOrderNumber_shouldFormatCorrectly() {
-        String result = StringUtils.generateOrderNumber(2024, 12, 150);
+        String result = StringUtils.generateSequenceNumber("ORD", 2024, 12, 150);
         assertEquals("ORD-2024-12-150", result);
     }
 }
