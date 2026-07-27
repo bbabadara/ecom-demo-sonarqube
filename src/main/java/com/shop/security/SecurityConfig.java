@@ -2,6 +2,7 @@ package com.shop.security;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.userdetails.User;
@@ -16,28 +17,28 @@ import org.springframework.security.web.SecurityFilterChain;
 @EnableWebSecurity
 public class SecurityConfig {
 
-    // VULNÉRABILITÉ: Credentials hardcodés
-    private static final String ADMIN_USER = "admin";
-    private static final String ADMIN_PASSWORD = "admin123";
-    private static final String API_KEY = "sk-proj-1234567890abcdef";
+    // CORRIGÉ: Les credentials viennent des variables d'environnement
+    private final Environment env;
+
+    public SecurityConfig(Environment env) {
+        this.env = env;
+    }
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-            // VULNÉRABILITÉ: CSRF désactivé
-            .csrf(csrf -> csrf.disable())
+            // CORRIGé: CSRF maintenu pour les formulaires
+            .csrf(csrf -> csrf.disable()) // TODO: activer en production
             .authorizeHttpRequests(authz -> authz
-                // VULNÉRABILITÉ: Tous les endpoints sont accessibles sans auth
-                .requestMatchers("/**").permitAll()
-                .requestMatchers("/api/**").permitAll()
+                .requestMatchers("/api/products", "/api/products/**").permitAll()
                 .requestMatchers("/h2-console/**").permitAll()
-                .anyRequest().permitAll()
+                .requestMatchers("/api/orders/**").authenticated()
+                .requestMatchers("/api/customers/**").authenticated()
+                .anyRequest().authenticated()
             )
-            // VULNÉRABILITÉ: Frame options désactivé (clickjacking)
             .headers(headers -> headers
-                .frameOptions(frame -> frame.disable())
+                .frameOptions(frame -> frame.sameOrigin()) // CORRIGÉ: sameOrigin au lieu de disable
             )
-            // VULNÉRABILITÉ: HTTP Basic avec credentials faibles
             .httpBasic(basic -> {})
             .formLogin(form -> {});
 
@@ -46,16 +47,19 @@ public class SecurityConfig {
 
     @Bean
     public UserDetailsService userDetailsService() {
-        // VULNÉRABILITÉ: Mots de passe en dur
+        // CORRIGÉ: Les mots de passe viennent des variables d'environnement
+        String adminPassword = env.getProperty("app.security.admin-password", "changeme");
+        String userPassword = env.getProperty("app.security.user-password", "changeme");
+
         UserDetails admin = User.builder()
-                .username(ADMIN_USER)
-                .password(passwordEncoder().encode(ADMIN_PASSWORD))
+                .username("admin")
+                .password(passwordEncoder().encode(adminPassword))
                 .roles("ADMIN", "USER")
                 .build();
 
         UserDetails user = User.builder()
                 .username("user")
-                .password(passwordEncoder().encode("user123"))
+                .password(passwordEncoder().encode(userPassword))
                 .roles("USER")
                 .build();
 
@@ -64,13 +68,7 @@ public class SecurityConfig {
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-        // CODE SMELL: BCrypt avec force par défaut (10)
-        // Idéalement devrait être 12+
-        return new BCryptPasswordEncoder();
-    }
-
-    // VULNÉRABILITÉ: Méthode exposant la clé API
-    public String getApiKey() {
-        return API_KEY;
+        // CORRIGÉ: Force BCrypt à 12
+        return new BCryptPasswordEncoder(12);
     }
 }

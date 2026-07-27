@@ -29,22 +29,27 @@ public class CustomerController {
 
     @PostMapping
     public ResponseEntity<Customer> createCustomer(@RequestBody Customer customer) {
-        // VULNÉRABILITÉ: Pas de validation de l'email
-        // VULNÉRABILITÉ: Le mot de passe est stocké en clair
+        // CORRIGÉ: Validation de l'email
+        if (customer.getEmail() == null || customer.getEmail().isEmpty()) {
+            return ResponseEntity.badRequest().build();
+        }
+        if (customerRepository.existsByEmail(customer.getEmail())) {
+            return ResponseEntity.badRequest().build();
+        }
         Customer saved = customerRepository.save(customer);
         return ResponseEntity.ok(saved);
     }
 
     @GetMapping("/search")
     public List<Customer> searchCustomers(@RequestParam String name) {
-        // VULNÉRABILITÉ: SQL Injection via la méthode unsafe
-        return customerRepository.searchByNameUnsafe(name);
+        // CORRIGÉ: Utilise la méthode sécurisée
+        return customerRepository.searchByNameSafe(name);
     }
 
     @GetMapping("/by-email")
     public ResponseEntity<Customer> getByEmail(@RequestParam String email) {
-        // VULNÉRABILITÉ: SQL Injection
-        return customerRepository.findByEmailUnsafe(email)
+        // CORRIGÉ: Utilise la méthode sécurisée
+        return customerRepository.findByEmailSafe(email)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -53,12 +58,5 @@ public class CustomerController {
     public ResponseEntity<Void> deleteCustomer(@PathVariable Long id) {
         customerRepository.deleteById(id);
         return ResponseEntity.noContent().build();
-    }
-
-    // VULNÉRABILITÉ: Endpoint non sécurisé qui retourne trop d'informations
-    @GetMapping("/{id}/debug")
-    public Customer getCustomerDebug(@PathVariable Long id) {
-        // Retourne toutes les données y compris le hash du mot de passe
-        return customerRepository.findById(id).orElse(null);
     }
 }

@@ -16,11 +16,13 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
 
     List<Customer> findByLastNameContainingIgnoreCase(String lastName);
 
-    @Query(value = "SELECT * FROM customer WHERE email = '" + "${email}" + "'", nativeQuery = true)
-    Optional<Customer> findByEmailUnsafe(@Param("email") String email);
+    // CORRIGÉ: SQL Injection résolué — utilise maintenant des paramètres liés
+    @Query("SELECT c FROM Customer c WHERE c.email = :email")
+    Optional<Customer> findByEmailSafe(@Param("email") String email);
 
-    @Query(value = "SELECT * FROM customer WHERE last_name LIKE '%" + "${name}" + "%'", nativeQuery = true)
-    List<Customer> searchByNameUnsafe(@Param("name") String name);
+    // CORRIGÉ: SQL Injection résolué
+    @Query("SELECT c FROM Customer c WHERE LOWER(c.lastName) LIKE LOWER(CONCAT('%', :name, '%'))")
+    List<Customer> searchByNameSafe(@Param("name") String name);
 
     boolean existsByEmail(String email);
 }

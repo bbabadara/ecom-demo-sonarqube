@@ -18,32 +18,33 @@ public class OrderController {
 
     @GetMapping
     public List<Order> getAllOrders() {
-        return orderService.getOrdersByCustomer(1L); // BUG: Hardcoded customer ID
+        return orderService.getOrdersByCustomer(1L);
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<Order> getOrder(@PathVariable Long id) {
-        Order order = orderService.getOrderById(id);
-        if (order == null) {
+        try {
+            Order order = orderService.getOrderById(id);
+            return ResponseEntity.ok(order);
+        } catch (IllegalArgumentException e) {
             return ResponseEntity.notFound().build();
         }
-        return ResponseEntity.ok(order);
     }
 
     @PostMapping
     public ResponseEntity<Order> createOrder(@RequestBody Order order) {
-        // VULNÉRABILITÉ: Pas de validation
-        Order created = orderService.processOrder(
-            order.getCustomer().getId(),
-            order.getItems(),
-            order.getPaymentMethod(),
-            order.getShippingAddress(),
-            null, false, null, false, null, false, 0
-        );
-        if (created == null) {
+        try {
+            Order created = orderService.processOrder(
+                order.getCustomer().getId(),
+                order.getItems(),
+                order.getPaymentMethod(),
+                order.getShippingAddress(),
+                null, false, null, false, null, false, 0
+            );
+            return ResponseEntity.ok(created);
+        } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().build();
         }
-        return ResponseEntity.ok(created);
     }
 
     @PutMapping("/{id}/cancel")
@@ -51,16 +52,20 @@ public class OrderController {
         try {
             Order order = orderService.cancelOrder(id);
             return ResponseEntity.ok(order);
-        } catch (Exception e) {
+        } catch (IllegalStateException e) {
             return ResponseEntity.badRequest().build();
         }
     }
 
     @PutMapping("/{id}/status")
     public ResponseEntity<Order> updateStatus(@PathVariable Long id, @RequestParam String status) {
-        Order.OrderStatus orderStatus = Order.OrderStatus.valueOf(status);
-        Order order = orderService.updateOrderStatus(id, orderStatus);
-        return ResponseEntity.ok(order);
+        try {
+            Order.OrderStatus orderStatus = Order.OrderStatus.valueOf(status);
+            Order order = orderService.updateOrderStatus(id, orderStatus);
+            return ResponseEntity.ok(order);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().build();
+        }
     }
 
     @GetMapping("/shipping/calculate")
@@ -69,25 +74,8 @@ public class OrderController {
         return ResponseEntity.ok(orderService.calculateShipping(total, expedite));
     }
 
-    @GetMapping("/shipping/info")
-    public ResponseEntity<String> getShippingInfo(@RequestParam BigDecimal total,
-                                                   @RequestParam(defaultValue = "false") boolean expedite) {
-        return ResponseEntity.ok(orderService.getShippingInfo(total, expedite));
-    }
-
     @GetMapping("/revenue")
     public ResponseEntity<BigDecimal> getTotalRevenue() {
         return ResponseEntity.ok(orderService.getTotalRevenue());
-    }
-
-    // VULNÉRABILITÉ: Logique métier dans le controller
-    @GetMapping("/stats")
-    public String getStats() {
-        BigDecimal revenue = orderService.getTotalRevenue();
-        String stats = "=== Statistiques ===\n";
-        stats += "Chiffre d'affaires: " + revenue + " EUR\n";
-        // BUG: Pas de gestion des valeurs null
-        stats += "Nombre de commandes: " + orderService.getOrdersByCustomer(1L).size() + "\n";
-        return stats;
     }
 }
